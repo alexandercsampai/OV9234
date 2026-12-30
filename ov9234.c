@@ -586,7 +586,9 @@ static int ov9234_set_orientation(struct ov9234 *ov9234, bool hflip, bool vflip)
 	/*
 	 * Register 0x3820 (FORMAT0_ORIENTATION):
 	 *   Bit[4]: BLC_Flip (MUST match Bit[2] vflip: 0=OFF, 1=ON)
-	 *   Bit[3]: Mirror (Horizontal mirror: 0=OFF, 1=ON)
+	 *   Bit[3]: Mirror (OV9734/OV9234 silicon uses Mirror=1 for normal
+	 *           unflipped optical readout, matching mainline ov9734.c 0x18;
+	 *           so invert the hardware bit relative to V4L2_CID_HFLIP)
 	 *   Bit[2]: vflip (Vertical flip: 0=OFF, 1=ON)
 	 *   Bit[1]: hbin (Preserve based on current mode)
 	 *   Bit[0]: vbin (Preserve based on current mode)
@@ -594,7 +596,7 @@ static int ov9234_set_orientation(struct ov9234 *ov9234, bool hflip, bool vflip)
 	if (ov9234->cur_mode->binning_enabled)
 		val |= OV9234_ORIENT_HBIN_EN | OV9234_ORIENT_VBIN_EN;
 
-	if (hflip)
+	if (!hflip)
 		val |= OV9234_ORIENT_HMIRROR_EN;
 
 	if (vflip)
