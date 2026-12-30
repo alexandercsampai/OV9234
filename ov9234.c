@@ -178,12 +178,8 @@
 #define OV9234_REG_BLC_TARGET			CCI_REG16(0x4002)
 
 #define OV9234_REG_MIPI_CTRL00			CCI_REG8(0x4800)
-#define OV9234_MIPI_CTRL00_DEFAULT		0x04
+#define OV9234_MIPI_CTRL00_DEFAULT		0x00
 #define OV9234_MIPI_GATE_SC_EN			BIT(5) /* Non-continuous clock lane */
-#define OV9234_REG_MIPI_CTRL14			CCI_REG8(0x4814)
-#define OV9234_MIPI_LPKT_DT_SEL			BIT(6) /* Manual DT override */
-#define OV9234_MIPI_DT_RAW8			0x2a
-#define OV9234_MIPI_DT_RAW10			0x2b
 
 /* 6.14 & 6.15 ISP, DPC & Test Pattern Control */
 #define OV9234_REG_ISP_CTRL00			CCI_REG8(0x5000)
@@ -208,21 +204,150 @@ struct ov9234_mode {
 };
 
 /*
- * Common initialization sequence establishing downstream PLL dividers
- * (720 MHz VCO -> 360 Mbps MIPI / 36 MHz SYS_CLK), manual AEC/AGC, BLC, and DPC.
- * Pre-PLL divider (0x3080) and PLL multiplier (0x3081) are programmed dynamically
- * from the actual XVCLK frequency (supporting 19.2 MHz, 24 MHz, etc.).
+ * Common PLL clock-tree branch dividers (from 720 MHz VCO -> 360 Mbps MIPI /
+ * 36 MHz SYS_CLK). Pre-PLL divider (0x3080) and multiplier (0x3081) are
+ * programmed dynamically from the actual XVCLK rate (19.2 MHz -> x75,
+ * 24 MHz -> x60).
+ */
+static const struct cci_reg_sequence ov9234_pll_common_regs[] = {
+	{ CCI_REG8(0x3030), 0x19 }, /* PLL_DAC_SA1_DIV */
+	{ CCI_REG8(0x3082), 0x04 }, /* VT_SYS_CLK_DIV: /(1 + 4) = /5 */
+	{ CCI_REG8(0x3083), 0x00 }, /* VT_PIXEL_CLK_DIV */
+	{ CCI_REG8(0x3084), 0x02 }, /* PLL_DAC_DIV */
+	{ CCI_REG8(0x3085), 0x01 }, /* PLL loop / CP config */
+	{ CCI_REG8(0x3086), 0x01 }, /* PLL loop / CP config */
+	{ CCI_REG8(0x3089), 0x01 }, /* PLL_MIPI_DIV: /(1 + 1) = /2 -> 360 Mbps */
+	{ CCI_REG8(0x308a), 0x00 }, /* PLL_PHY_DIV */
+	{ CCI_REG8(0x301e), 0x15 }, /* PLL_PCLK_DIV */
+	{ CCI_REG8(0x3103), 0x01 }, /* SYS_CLK_DIV */
+};
+
+/*
+ * Silicon initialization sequence shared with the OV9734 (Chip ID 0x9734):
+ * analog bias & readout timing (0x36xx/0x37xx), OTP/array defaults (0x3dxx),
+ * VFIFO/formatter (0x43xx/0x46xx/0x4fxx), MIPI D-PHY timing (0x48xx),
+ * BLC, unity MWB gain, and DPC.
  */
 static const struct cci_reg_sequence ov9234_common_init_regs[] = {
-	{ OV9234_REG_VT_SYS_CLK_DIV,   0x04 }, /* /(1 + 4) = /5 */
-	{ OV9234_REG_VT_PIXEL_CLK_DIV, 0x00 }, /* default VT pixel divider */
-	{ OV9234_REG_SYS_CLK_DIV,      0x01 }, /* datasheet default (bits[6:4]=0 -> /1) */
-	{ OV9234_REG_AEC_MANUAL,       OV9234_AEC_MANUAL_EN | OV9234_AGC_MANUAL_EN },
-	{ OV9234_REG_ISP_CTRL00,       OV9234_ISP_CTRL00_DEFAULT },
-	{ OV9234_REG_BLC_CTRL_00,      0xc1 },
-	{ OV9234_REG_BLC_CTRL_01,      0xe0 },
-	{ OV9234_REG_BLC_TARGET,       0x0010 }, /* Default black level = 16 */
-	{ OV9234_REG_DPC_CTRL00,       0x14 },   /* 3x3 & cross-cluster DPC */
+	{ CCI_REG8(0x3001), 0x00 },
+	{ CCI_REG8(0x3002), 0x00 },
+	{ CCI_REG8(0x3007), 0x00 },
+	{ CCI_REG8(0x3010), 0x00 },
+	{ CCI_REG8(0x3011), 0x08 },
+	{ CCI_REG8(0x3014), 0x22 },
+	{ CCI_REG8(0x3600), 0x55 },
+	{ CCI_REG8(0x3601), 0x02 },
+	{ CCI_REG8(0x3605), 0x22 },
+	{ CCI_REG8(0x3611), 0xe7 },
+	{ CCI_REG8(0x3654), 0x10 },
+	{ CCI_REG8(0x3655), 0x77 },
+	{ CCI_REG8(0x3656), 0x77 },
+	{ CCI_REG8(0x3657), 0x07 },
+	{ CCI_REG8(0x3658), 0x22 }, /* Active analog power config (do not zero!) */
+	{ CCI_REG8(0x3659), 0x22 },
+	{ CCI_REG8(0x365a), 0x02 },
+	{ CCI_REG8(0x3784), 0x05 },
+	{ CCI_REG8(0x3785), 0x55 },
+	{ CCI_REG8(0x3816), 0x00 },
+	{ CCI_REG8(0x3817), 0x00 },
+	{ CCI_REG8(0x3818), 0x00 },
+	{ CCI_REG8(0x3819), 0x04 },
+	{ CCI_REG8(0x382c), 0x06 },
+	{ OV9234_REG_AEC_MANUAL, OV9234_AEC_MANUAL_EN | OV9234_AGC_MANUAL_EN },
+	{ CCI_REG8(0x3504), 0x00 },
+	{ CCI_REG8(0x3505), 0x00 },
+	{ OV9234_REG_AEC_CTRL_9, 0x10 },
+	{ CCI_REG8(0x3d00), 0x00 },
+	{ CCI_REG8(0x3d01), 0x00 },
+	{ CCI_REG8(0x3d02), 0x00 },
+	{ CCI_REG8(0x3d03), 0x00 },
+	{ CCI_REG8(0x3d04), 0x00 },
+	{ CCI_REG8(0x3d05), 0x00 },
+	{ CCI_REG8(0x3d06), 0x00 },
+	{ CCI_REG8(0x3d07), 0x00 },
+	{ CCI_REG8(0x3d08), 0x00 },
+	{ CCI_REG8(0x3d09), 0x00 },
+	{ CCI_REG8(0x3d0a), 0x00 },
+	{ CCI_REG8(0x3d0b), 0x00 },
+	{ CCI_REG8(0x3d0c), 0x00 },
+	{ CCI_REG8(0x3d0d), 0x00 },
+	{ CCI_REG8(0x3d0e), 0x00 },
+	{ CCI_REG8(0x3d0f), 0x00 },
+	{ CCI_REG8(0x3d80), 0x00 },
+	{ CCI_REG8(0x3d81), 0x00 },
+	{ CCI_REG8(0x3d82), 0x38 },
+	{ CCI_REG8(0x3d83), 0xa4 },
+	{ CCI_REG8(0x3d84), 0x00 },
+	{ CCI_REG8(0x3d85), 0x00 },
+	{ CCI_REG8(0x3d86), 0x1f },
+	{ CCI_REG8(0x3d87), 0x03 },
+	{ CCI_REG8(0x3d8b), 0x00 },
+	{ CCI_REG8(0x3d8f), 0x00 },
+	{ OV9234_REG_BLC_CTRL_00, 0xc1 },
+	{ OV9234_REG_BLC_CTRL_01, 0xe0 },
+	{ OV9234_REG_BLC_TARGET,  0x0010 },
+	{ CCI_REG8(0x4009), 0x0b },
+	{ CCI_REG8(0x4300), 0x03 },
+	{ CCI_REG8(0x4301), 0xff },
+	{ CCI_REG8(0x4304), 0x00 },
+	{ CCI_REG8(0x4305), 0x00 },
+	{ CCI_REG8(0x4309), 0x00 },
+	{ CCI_REG8(0x4600), 0x00 },
+	{ CCI_REG8(0x4601), 0x80 },
+	{ CCI_REG8(0x4805), 0x00 },
+	{ CCI_REG8(0x4821), 0x50 }, /* CLK_POST_MIN */
+	{ CCI_REG8(0x4823), 0x50 }, /* CLK_TRAIL_MIN */
+	{ CCI_REG8(0x4837), 0x2d }, /* PCLK_PERIOD for 360 Mbps */
+	{ CCI_REG8(0x4a00), 0x00 },
+	{ CCI_REG8(0x4f00), 0x80 },
+	{ CCI_REG8(0x4f01), 0x10 },
+	{ CCI_REG8(0x4f02), 0x00 },
+	{ CCI_REG8(0x4f03), 0x00 },
+	{ CCI_REG8(0x4f04), 0x00 },
+	{ CCI_REG8(0x4f05), 0x00 },
+	{ CCI_REG8(0x4f06), 0x00 },
+	{ CCI_REG8(0x4f07), 0x00 },
+	{ CCI_REG8(0x4f08), 0x00 },
+	{ CCI_REG8(0x4f09), 0x00 },
+	{ OV9234_REG_ISP_CTRL00, 0x2f },
+	{ CCI_REG8(0x500c), 0x00 },
+	{ CCI_REG8(0x500d), 0x00 },
+	{ CCI_REG8(0x500e), 0x00 },
+	{ CCI_REG8(0x500f), 0x00 },
+	{ CCI_REG8(0x5010), 0x00 },
+	{ CCI_REG8(0x5011), 0x00 },
+	{ CCI_REG8(0x5012), 0x00 },
+	{ CCI_REG8(0x5013), 0x00 },
+	{ CCI_REG8(0x5014), 0x00 },
+	{ CCI_REG8(0x5015), 0x00 },
+	{ CCI_REG8(0x5016), 0x00 },
+	{ CCI_REG8(0x5017), 0x00 },
+	{ CCI_REG16(0x5180), 0x0100 }, /* MWB R gain = 1.0x */
+	{ CCI_REG16(0x5182), 0x0100 }, /* MWB G gain = 1.0x */
+	{ CCI_REG16(0x5184), 0x0100 }, /* MWB B gain = 1.0x */
+	{ CCI_REG8(0x5708), 0x06 },
+	{ CCI_REG8(0x5780), 0x3e },
+	{ CCI_REG8(0x5781), 0x0f },
+	{ CCI_REG8(0x5782), 0x44 },
+	{ CCI_REG8(0x5783), 0x02 },
+	{ CCI_REG8(0x5784), 0x01 },
+	{ CCI_REG8(0x5785), 0x01 },
+	{ CCI_REG8(0x5786), 0x00 },
+	{ CCI_REG8(0x5787), 0x04 },
+	{ CCI_REG8(0x5788), 0x02 },
+	{ CCI_REG8(0x5789), 0x0f },
+	{ CCI_REG8(0x578a), 0xfd },
+	{ CCI_REG8(0x578b), 0xf5 },
+	{ CCI_REG8(0x578c), 0xf5 },
+	{ CCI_REG8(0x578d), 0x03 },
+	{ CCI_REG8(0x578e), 0x08 },
+	{ CCI_REG8(0x578f), 0x0c },
+	{ CCI_REG8(0x5790), 0x08 },
+	{ CCI_REG8(0x5791), 0x04 },
+	{ CCI_REG8(0x5792), 0x00 },
+	{ CCI_REG8(0x5793), 0x52 },
+	{ CCI_REG8(0x5794), 0xa3 },
+	{ OV9234_REG_ISP_CTRL00, 0x3f },
 };
 
 /* Mode 0: 720p (1280x720) @ 30 fps full resolution readout (1288x728 array) */
@@ -274,23 +399,6 @@ static const struct cci_reg_sequence ov9234_mode_360p_60fps_regs[] = {
 	{ OV9234_REG_ISP_Y_WIN,           2 },    /* 364 -> 360 */
 	{ OV9234_REG_BIN_AVG,             OV9234_BIN_AVG_DEFAULT | OV9234_BIN_AVG_ENABLE },
 	{ OV9234_REG_FORMAT1_SUBSAMPLING, OV9234_SUB_HSUB2_VSUB2 },
-};
-
-/* Deep software sleep sequences for minimum standby current (60 uA typ) */
-static const struct cci_reg_sequence ov9234_deep_sleep_on_regs[] = {
-	{ OV9234_REG_MODE_SELECT,    OV9234_MODE_STANDBY },
-	{ OV9234_REG_STANDBY_PWR_58, 0xff },
-	{ OV9234_REG_STANDBY_PWR_59, 0xff },
-	{ OV9234_REG_STANDBY_PWR_5A, 0xff },
-	{ OV9234_REG_PLL_SLEEP_CTRL, OV9234_PLL_SLEEP_GATE },
-};
-
-static const struct cci_reg_sequence ov9234_deep_sleep_off_regs[] = {
-	{ OV9234_REG_STANDBY_PWR_58, 0x00 },
-	{ OV9234_REG_STANDBY_PWR_59, 0x00 },
-	{ OV9234_REG_STANDBY_PWR_5A, 0x00 },
-	{ OV9234_REG_PLL_SLEEP_CTRL, 0x00 },
-	{ OV9234_REG_MODE_SELECT,    OV9234_MODE_STREAMING },
 };
 
 static const struct ov9234_mode ov9234_supported_modes[] = {
@@ -519,24 +627,16 @@ static int ov9234_set_test_pattern(struct ov9234 *ov9234, u32 pattern_idx)
 static int ov9234_configure_mbus_format(struct ov9234 *ov9234, u32 code)
 {
 	u8 fmt_ctrl = OV9234_FMT_CTRL_DEFAULT;
-	u8 mipi_dt = OV9234_MIPI_DT_RAW10;
-	int ret = 0;
 
 	/*
-	 * Register 0x3654[5] selects RAW10 (0) vs RAW8 (1).
-	 * Register 0x4814[5:0] configures the MIPI CSI-2 Data Type
-	 * (0x2B for RAW10, 0x2A for RAW8) when Bit[6] (lpkt_dt_sel) is set.
+	 * Register 0x3654[5] selects RAW10 (0 -> CSI-2 DT 0x2B) vs RAW8
+	 * (1 -> CSI-2 DT 0x2A). Leaving 0x4814[6] at default 0 lets the MIPI
+	 * transmitter emit the matching standard CSI-2 data type automatically.
 	 */
-	if (code == MEDIA_BUS_FMT_Y8_1X8) {
+	if (code == MEDIA_BUS_FMT_Y8_1X8)
 		fmt_ctrl |= OV9234_FMT_CTRL_RAW8_SEL;
-		mipi_dt = OV9234_MIPI_DT_RAW8;
-	}
 
-	cci_write(ov9234->regmap, OV9234_REG_FMT_CTRL, fmt_ctrl, &ret);
-	cci_write(ov9234->regmap, OV9234_REG_MIPI_CTRL14,
-		  OV9234_MIPI_LPKT_DT_SEL | mipi_dt, &ret);
-
-	return ret;
+	return cci_write(ov9234->regmap, OV9234_REG_FMT_CTRL, fmt_ctrl, NULL);
 }
 
 static int ov9234_s_ctrl(struct v4l2_ctrl *ctrl)
@@ -765,8 +865,10 @@ static int ov9234_enable_streams(struct v4l2_subdev *sd,
 		  OV9234_PLL_PRE_DIV_REG, &ret);
 	cci_write(ov9234->regmap, OV9234_REG_PLL_MULTIPLIER,
 		  ov9234->pll_mult, &ret);
+	cci_multi_reg_write(ov9234->regmap, ov9234_pll_common_regs,
+			    ARRAY_SIZE(ov9234_pll_common_regs), &ret);
 
-	/* Program common PLL dividers, BLC, and DPC registers */
+	/* Program silicon analog, VFIFO, MIPI timing, BLC, and DPC registers */
 	cci_multi_reg_write(ov9234->regmap, ov9234_common_init_regs,
 			    ARRAY_SIZE(ov9234_common_init_regs), &ret);
 
@@ -793,9 +895,9 @@ static int ov9234_enable_streams(struct v4l2_subdev *sd,
 	if (ret)
 		goto err_pm_put;
 
-	/* Wake from deep software standby and enter streaming mode (0x0100=0x01) */
-	ret = cci_multi_reg_write(ov9234->regmap, ov9234_deep_sleep_off_regs,
-				  ARRAY_SIZE(ov9234_deep_sleep_off_regs), NULL);
+	/* Enter streaming mode (0x0100 = 0x01) */
+	ret = cci_write(ov9234->regmap, OV9234_REG_MODE_SELECT,
+			OV9234_MODE_STREAMING, NULL);
 	if (ret)
 		goto err_pm_put;
 
@@ -820,9 +922,9 @@ static int ov9234_disable_streams(struct v4l2_subdev *sd,
 
 	ov9234->streaming = false;
 
-	/* Enter deep software standby sequence (0x0100 = 0x00 + analog/PLL gate) */
-	ret = cci_multi_reg_write(ov9234->regmap, ov9234_deep_sleep_on_regs,
-				  ARRAY_SIZE(ov9234_deep_sleep_on_regs), NULL);
+	/* Enter software standby (0x0100 = 0x00); runtime PM cuts rails on idle */
+	ret = cci_write(ov9234->regmap, OV9234_REG_MODE_SELECT,
+			OV9234_MODE_STANDBY, NULL);
 	if (ret)
 		dev_err(ov9234->dev, "Failed to enter software standby: %d\n", ret);
 
