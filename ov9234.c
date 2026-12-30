@@ -368,41 +368,12 @@ static const struct cci_reg_sequence ov9234_mode_720p_30fps_regs[] = {
 	{ OV9234_REG_FORMAT1_SUBSAMPLING, OV9234_SUB_FULL },
 };
 
-/* Mode 1: VGA (640x480) @ 45 fps center crop (648x488 array readout) */
-static const struct cci_reg_sequence ov9234_mode_vga_45fps_regs[] = {
-	{ OV9234_REG_X_ADDR_START,        324 },
-	{ OV9234_REG_Y_ADDR_START,        124 },
-	{ OV9234_REG_X_ADDR_END,          971 },  /* 648 width */
-	{ OV9234_REG_Y_ADDR_END,          611 },  /* 488 height */
-	{ OV9234_REG_X_OUTPUT_SIZE,       640 },
-	{ OV9234_REG_Y_OUTPUT_SIZE,       480 },
-	{ OV9234_REG_HTS,                 1478 },
-	{ OV9234_REG_VTS,                 541 },  /* ~45 fps at 36 MHz */
-	{ OV9234_REG_ISP_X_WIN,           4 },
-	{ OV9234_REG_ISP_Y_WIN,           4 },
-	{ OV9234_REG_BIN_AVG,             OV9234_BIN_AVG_DEFAULT },
-	{ OV9234_REG_FORMAT1_SUBSAMPLING, OV9234_SUB_FULL },
-};
-
 /*
- * Mode 2: 360p (640x360) @ 60 fps 2x2 B&W binning (644x364 post-bin readout)
- * Horizontal neighbor pixel averaging + vertical neighbor subsampling.
+ * Expose only the silicon-verified 1280x720 readout mode (matching mainline
+ * ov9734.c). Unverified subsampled/binned modes (e.g. 640x360) require
+ * mode-specific analog/VFIFO register sequences and produce corrupted frames
+ * if auto-negotiated by PipeWire/libcamera clients.
  */
-static const struct cci_reg_sequence ov9234_mode_360p_60fps_regs[] = {
-	{ OV9234_REG_X_ADDR_START,        4 },
-	{ OV9234_REG_Y_ADDR_START,        4 },
-	{ OV9234_REG_X_ADDR_END,          1291 },
-	{ OV9234_REG_Y_ADDR_END,          731 },
-	{ OV9234_REG_X_OUTPUT_SIZE,       640 },
-	{ OV9234_REG_Y_OUTPUT_SIZE,       360 },
-	{ OV9234_REG_HTS,                 1478 },
-	{ OV9234_REG_VTS,                 406 },  /* ~60 fps at 36 MHz */
-	{ OV9234_REG_ISP_X_WIN,           2 },    /* 644 -> 640 */
-	{ OV9234_REG_ISP_Y_WIN,           2 },    /* 364 -> 360 */
-	{ OV9234_REG_BIN_AVG,             OV9234_BIN_AVG_DEFAULT | OV9234_BIN_AVG_ENABLE },
-	{ OV9234_REG_FORMAT1_SUBSAMPLING, OV9234_SUB_HSUB2_VSUB2 },
-};
-
 static const struct ov9234_mode ov9234_supported_modes[] = {
 	{
 		/* 720p 30fps Full Resolution Readout */
@@ -420,40 +391,6 @@ static const struct ov9234_mode ov9234_supported_modes[] = {
 		.binning_enabled = false,
 		.reg_list = ov9234_mode_720p_30fps_regs,
 		.num_regs = ARRAY_SIZE(ov9234_mode_720p_30fps_regs),
-	},
-	{
-		/* VGA 45fps Center Crop */
-		.width = 640,
-		.height = 480,
-		.hts = 1478,
-		.vts_def = 541,
-		.vts_min = 480 + 20,
-		.crop = {
-			.left = 328,
-			.top = 128,
-			.width = 640,
-			.height = 480,
-		},
-		.binning_enabled = false,
-		.reg_list = ov9234_mode_vga_45fps_regs,
-		.num_regs = ARRAY_SIZE(ov9234_mode_vga_45fps_regs),
-	},
-	{
-		/* 360p 60fps 2x2 B&W Binning */
-		.width = 640,
-		.height = 360,
-		.hts = 1478,
-		.vts_def = 406,
-		.vts_min = 360 + 20,
-		.crop = {
-			.left = OV9234_ACTIVE_START_LEFT,
-			.top = OV9234_ACTIVE_START_TOP,
-			.width = 1280,
-			.height = 720,
-		},
-		.binning_enabled = true,
-		.reg_list = ov9234_mode_360p_60fps_regs,
-		.num_regs = ARRAY_SIZE(ov9234_mode_360p_60fps_regs),
 	},
 };
 
