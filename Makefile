@@ -1,4 +1,5 @@
 obj-m += ov9234.o
+obj-m += lm3644_ir.o
 
 KVER ?= $(shell uname -r)
 KDIR ?= /lib/modules/$(KVER)/build

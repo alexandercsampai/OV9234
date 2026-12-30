@@ -17,6 +17,7 @@
 #include <linux/err.h>
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
+#include <linux/leds.h>
 #include <linux/math64.h>
 #include <linux/minmax.h>
 #include <linux/mod_devicetable.h>
@@ -122,14 +123,14 @@
 /* Exposure & Gain Constraints */
 #define OV9234_EXPO_MIN_LINES			4U
 #define OV9234_EXPO_MARGIN_LINES		4U
-#define OV9234_EXPO_DEFAULT_LINES		512U
+#define OV9234_EXPO_DEFAULT_LINES		798U /* Full frame integration (~26 ms @ 30 fps) */
 #define OV9234_EXPO_Q16_4_SHIFT			4U
 #define OV9234_EXPO_MASK			GENMASK(19, 0)
 
 #define OV9234_ANA_GAIN_MIN			0x010 /* 1.0x gain in Q6.4 (16) */
 #define OV9234_ANA_GAIN_MAX			0x0f8 /* 15.5x gain in Q6.4 (248) */
 #define OV9234_ANA_GAIN_STEP			1U
-#define OV9234_ANA_GAIN_DEFAULT			0x010
+#define OV9234_ANA_GAIN_DEFAULT			0x0a0 /* 10.0x gain (160) for IR illumination */
 #define OV9234_ANA_GAIN_MASK			GENMASK(9, 0)
 
 /* 6.6 Output Format & Standby Power Control */
@@ -514,6 +515,7 @@ struct ov9234 {
 	struct v4l2_ctrl *link_freq_ctrl;
 
 	const struct ov9234_mode *cur_mode;
+	struct led_trigger ir_trigger;
 	bool identified;
 	bool streaming;
 };
@@ -903,6 +905,7 @@ static int ov9234_enable_streams(struct v4l2_subdev *sd,
 		goto err_pm_put;
 
 	ov9234->streaming = true;
+	led_trigger_event(&ov9234->ir_trigger, LED_FULL);
 	return 0;
 
 err_pm_put:
@@ -921,6 +924,7 @@ static int ov9234_disable_streams(struct v4l2_subdev *sd,
 	if (streams_mask != BIT_ULL(0))
 		return -EINVAL;
 
+	led_trigger_event(&ov9234->ir_trigger, LED_OFF);
 	ov9234->streaming = false;
 
 	/* Enter software standby (0x0100 = 0x00); runtime PM cuts rails on idle */
@@ -1350,6 +1354,12 @@ static int ov9234_probe(struct i2c_client *client)
 		return dev_err_probe(dev, PTR_ERR(ov9234->dvdd_supply),
 				     "Failed to get DVDD regulator\n");
 
+	/* Register LED trigger so companion IR illuminator (lm3644_ir) auto-syncs */
+	ov9234->ir_trigger.name = "ov9234-streaming";
+	ret = devm_led_trigger_register(dev, &ov9234->ir_trigger);
+	if (ret)
+		dev_warn(dev, "Failed to register IR LED trigger: %d\n", ret);
+
 	/* Initialize V4L2 subdevice and Media Entity */
 	v4l2_i2c_subdev_init(&ov9234->sd, client, &ov9234_subdev_ops);
 	ov9234->sd.internal_ops = &ov9234_internal_ops;
@@ -1433,6 +1443,7 @@ static void ov9234_remove(struct i2c_client *client)
 	struct v4l2_subdev *sd = i2c_get_clientdata(client);
 	struct ov9234 *ov9234 = to_ov9234(sd);
 
+	led_trigger_event(&ov9234->ir_trigger, LED_OFF);
 	v4l2_async_unregister_subdev(sd);
 	v4l2_subdev_cleanup(sd);
 	media_entity_cleanup(&sd->entity);
