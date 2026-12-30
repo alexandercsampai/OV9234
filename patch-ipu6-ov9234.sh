@@ -216,8 +216,10 @@ USER_SYSTEMCTL_OK=false
 if [[ -S "/run/user/${REAL_UID}/bus" ]]; then
     USER_SYSTEMCTL_OK=true
     log_info "Temporarily stopping wireplumber & pipewire for user '${REAL_USER}'..."
-    sudo -u "$REAL_USER" XDG_RUNTIME_DIR="/run/user/${REAL_UID}" \
-        systemctl --user stop wireplumber.service pipewire.service pipewire.socket 2>/dev/null || true
+    sudo -u "$REAL_USER" \
+        XDG_RUNTIME_DIR="/run/user/${REAL_UID}" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${REAL_UID}/bus" \
+        systemctl --user stop wireplumber.service pipewire-pulse.socket pipewire-pulse.service pipewire.socket pipewire.service 2>/dev/null || true
     sleep 1
 fi
 
@@ -241,8 +243,10 @@ done
 if [[ "$UNLOAD_FAILED" == true ]]; then
     log_warn "Signed modules are installed in ${UPDATES_DIR}/ and will take effect cleanly on reboot."
     if [[ "$USER_SYSTEMCTL_OK" == true ]]; then
-        sudo -u "$REAL_USER" XDG_RUNTIME_DIR="/run/user/${REAL_UID}" \
-            systemctl --user start pipewire.socket pipewire.service wireplumber.service 2>/dev/null || true
+        sudo -u "$REAL_USER" \
+            XDG_RUNTIME_DIR="/run/user/${REAL_UID}" \
+            DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${REAL_UID}/bus" \
+            systemctl --user start pipewire.socket pipewire-pulse.socket pipewire.service wireplumber.service 2>/dev/null || true
     fi
     exit 0
 fi
@@ -255,8 +259,10 @@ $SUDO modprobe ov9234
 
 if [[ "$USER_SYSTEMCTL_OK" == true ]]; then
     log_info "Restarting pipewire & wireplumber for user '${REAL_USER}'..."
-    sudo -u "$REAL_USER" XDG_RUNTIME_DIR="/run/user/${REAL_UID}" \
-        systemctl --user start pipewire.socket pipewire.service wireplumber.service 2>/dev/null || true
+    sudo -u "$REAL_USER" \
+        XDG_RUNTIME_DIR="/run/user/${REAL_UID}" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${REAL_UID}/bus" \
+        systemctl --user start pipewire.socket pipewire-pulse.socket pipewire.service wireplumber.service 2>/dev/null || true
 fi
 
 # --- 6. Verification ----------------------------------------------------------
