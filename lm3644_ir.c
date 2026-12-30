@@ -57,15 +57,16 @@
 #define LM3644_DEV_ID_LM3644TT		0x04
 
 static unsigned int max_torch_level = LM3644_TORCH_CODE_DEFAULT;
-module_param(max_torch_level, uint, 0644);
+module_param(max_torch_level, uint, 0444);
 MODULE_PARM_DESC(max_torch_level,
 		 "Maximum torch current code (1..127, ~1.4 mA/step per channel; default 96 = ~135 mA/ch)");
 
 struct lm3644_ir {
 	struct device *dev;
 	struct regmap *regmap;
-	struct mutex lock;
+	struct mutex lock; /* Serializes LM3644 I2C register access */
 	struct led_classdev led_cdev;
+	u8 max_level;
 };
 
 static const struct regmap_config lm3644_regmap_config = {
@@ -75,28 +76,55 @@ static const struct regmap_config lm3644_regmap_config = {
 	.cache_type = REGCACHE_NONE,
 };
 
+static void lm3644_ir_check_faults(struct lm3644_ir *ir)
+{
+	unsigned int flags1 = 0, flags2 = 0;
+
+	/* Reading FLAGS1/FLAGS2 also clears latched hardware fault bits */
+	if (!regmap_read(ir->regmap, LM3644_REG_FLAGS1, &flags1) &&
+	    !regmap_read(ir->regmap, LM3644_REG_FLAGS2, &flags2) &&
+	    (flags1 || flags2)) {
+		dev_warn(ir->dev,
+			 "LM3644 fault flags: flags1=0x%02x flags2=0x%02x\n",
+			 flags1, flags2);
+	}
+}
+
 static int lm3644_ir_set_standby(struct lm3644_ir *ir)
 {
 	return regmap_write(ir->regmap, LM3644_REG_ENABLE, LM3644_STANDBY_VAL);
+}
+
+static void lm3644_ir_standby_action(void *data)
+{
+	struct lm3644_ir *ir = data;
+
+	mutex_lock(&ir->lock);
+	lm3644_ir_check_faults(ir);
+	lm3644_ir_set_standby(ir);
+	mutex_unlock(&ir->lock);
 }
 
 static int lm3644_ir_brightness_set(struct led_classdev *led_cdev,
 				    enum led_brightness brightness)
 {
 	struct lm3644_ir *ir = container_of(led_cdev, struct lm3644_ir, led_cdev);
-	unsigned int flags1 = 0, flags2 = 0;
-	unsigned int cap, code;
+	unsigned int code;
 	int ret;
 
 	mutex_lock(&ir->lock);
 
 	if (brightness == LED_OFF) {
+		/* Check any faults that latched while torch mode was active */
+		lm3644_ir_check_faults(ir);
 		ret = lm3644_ir_set_standby(ir);
 		goto out_unlock;
 	}
 
-	cap = clamp_val(max_torch_level, 1U, LM3644_TORCH_CODE_MAX);
-	code = clamp_val((unsigned int)brightness, 1U, cap) - 1;
+	/* Clear any stale latched fault flags before enabling boost/torch */
+	lm3644_ir_check_faults(ir);
+
+	code = clamp_val((unsigned int)brightness, 1U, ir->max_level) - 1;
 
 	/* Independent LED1 & LED2 torch current (Bit[7] = 0) */
 	ret = regmap_write(ir->regmap, LM3644_REG_LED1_TORCH_BR, code);
@@ -109,16 +137,6 @@ static int lm3644_ir_brightness_set(struct led_classdev *led_cdev,
 
 	/* Enable continuous Torch mode on both IR LED channels */
 	ret = regmap_write(ir->regmap, LM3644_REG_ENABLE, LM3644_TORCH_BOTH_VAL);
-	if (ret)
-		goto out_unlock;
-
-	/* Check fault flags (thermal shutdown / open / short / IVFM) */
-	if (!regmap_read(ir->regmap, LM3644_REG_FLAGS1, &flags1) &&
-	    !regmap_read(ir->regmap, LM3644_REG_FLAGS2, &flags2) &&
-	    (flags1 || flags2)) {
-		dev_warn(ir->dev, "LM3644 fault flags: flags1=0x%02x flags2=0x%02x\n",
-			 flags1, flags2);
-	}
 
 out_unlock:
 	mutex_unlock(&ir->lock);
@@ -137,7 +155,10 @@ static int lm3644_ir_probe(struct i2c_client *client)
 		return -ENOMEM;
 
 	ir->dev = dev;
-	mutex_init(&ir->lock);
+	ir->max_level = clamp_val(max_torch_level, 1U, LM3644_TORCH_CODE_MAX);
+	ret = devm_mutex_init(dev, &ir->lock);
+	if (ret)
+		return ret;
 	i2c_set_clientdata(client, ir);
 
 	ir->regmap = devm_regmap_init_i2c(client, &lm3644_regmap_config);
@@ -155,15 +176,25 @@ static int lm3644_ir_probe(struct i2c_client *client)
 				     "Unexpected LM3644 Device ID: 0x%02x\n", dev_id);
 	}
 
-	/* Ensure LEDs start safely in standby */
+	/* Clear stale fault bits and ensure LEDs start safely in standby */
+	lm3644_ir_check_faults(ir);
 	ret = lm3644_ir_set_standby(ir);
 	if (ret)
 		return dev_err_probe(dev, ret, "Failed to place LM3644 in standby\n");
 
+	/*
+	 * Register standby teardown BEFORE devm_led_classdev_register() so
+	 * LIFO devres unregisters the LED classdev (flushing triggers and
+	 * workqueues) before forcing the LM3644 into hardware standby.
+	 */
+	ret = devm_add_action_or_reset(dev, lm3644_ir_standby_action, ir);
+	if (ret)
+		return ret;
+
 	ir->led_cdev.name = "ov9234::ir_illuminator";
-	ir->led_cdev.max_brightness = clamp_val(max_torch_level, 1U,
-						LM3644_TORCH_CODE_MAX);
+	ir->led_cdev.max_brightness = ir->max_level;
 	ir->led_cdev.brightness = LED_OFF;
+	ir->led_cdev.flags = LED_CORE_SUSPENDRESUME;
 	ir->led_cdev.brightness_set_blocking = lm3644_ir_brightness_set;
 	ir->led_cdev.default_trigger = "ov9234-streaming";
 
@@ -177,24 +208,24 @@ static int lm3644_ir_probe(struct i2c_client *client)
 	return 0;
 }
 
-static void lm3644_ir_remove(struct i2c_client *client)
+static void lm3644_ir_shutdown(struct i2c_client *client)
 {
 	struct lm3644_ir *ir = i2c_get_clientdata(client);
 
+	led_classdev_suspend(&ir->led_cdev);
 	mutex_lock(&ir->lock);
 	lm3644_ir_set_standby(ir);
 	mutex_unlock(&ir->lock);
-}
-
-static void lm3644_ir_shutdown(struct i2c_client *client)
-{
-	lm3644_ir_remove(client);
 }
 
 static int lm3644_ir_suspend(struct device *dev)
 {
 	struct lm3644_ir *ir = dev_get_drvdata(dev);
 
+	/*
+	 * LED_CORE_SUSPENDRESUME already flushes workqueues and turns the LED
+	 * off before this callback; force standby defensively as well.
+	 */
 	mutex_lock(&ir->lock);
 	lm3644_ir_set_standby(ir);
 	mutex_unlock(&ir->lock);
@@ -217,7 +248,6 @@ static struct i2c_driver lm3644_ir_driver = {
 		.acpi_match_table = ACPI_PTR(lm3644_ir_acpi_match),
 	},
 	.probe = lm3644_ir_probe,
-	.remove = lm3644_ir_remove,
 	.shutdown = lm3644_ir_shutdown,
 };
 module_i2c_driver(lm3644_ir_driver);

@@ -395,8 +395,8 @@ static const struct ov9234_mode ov9234_supported_modes[] = {
 };
 
 static const u32 ov9234_mbus_codes[] = {
-	MEDIA_BUS_FMT_Y8_1X8,   /* 8-bit monochrome / IR (0x3654[5] = 1, default for GRAY8/PipeWire) */
-	MEDIA_BUS_FMT_Y10_1X10, /* 10-bit monochrome / IR (0x3654[5] = 0) */
+	MEDIA_BUS_FMT_Y8_1X8,   /* 8-bit mono/IR (0x3654[5]=1, default) */
+	MEDIA_BUS_FMT_Y10_1X10, /* 10-bit mono/IR (0x3654[5]=0) */
 };
 
 static const s64 ov9234_link_freq_menu[] = {
@@ -453,6 +453,7 @@ struct ov9234 {
 
 	const struct ov9234_mode *cur_mode;
 	struct led_trigger ir_trigger;
+	bool ir_trigger_registered;
 	bool identified;
 	bool streaming;
 };
@@ -460,6 +461,13 @@ struct ov9234 {
 static inline struct ov9234 *to_ov9234(struct v4l2_subdev *sd)
 {
 	return container_of(sd, struct ov9234, sd);
+}
+
+static void ov9234_set_ir_illuminator(struct ov9234 *ov9234,
+				      enum led_brightness brightness)
+{
+	if (ov9234->ir_trigger_registered)
+		led_trigger_event(&ov9234->ir_trigger, brightness);
 }
 
 /*
@@ -586,10 +594,13 @@ static int ov9234_s_ctrl(struct v4l2_ctrl *ctrl)
 	struct ov9234 *ov9234 =
 		container_of(ctrl->handler, struct ov9234, ctrl_handler);
 	u32 vts, max_expo;
+	s32 prev_expo = 0;
+	int pm_status;
 	int ret = 0;
 
 	/* Update exposure upper bound dynamically whenever VBLANK changes */
 	if (ctrl->id == V4L2_CID_VBLANK) {
+		prev_expo = ov9234->exposure_ctrl->val;
 		vts = ov9234->cur_mode->height + ctrl->val;
 		max_expo = vts - OV9234_EXPO_MARGIN_LINES;
 		__v4l2_ctrl_modify_range(ov9234->exposure_ctrl,
@@ -598,8 +609,13 @@ static int ov9234_s_ctrl(struct v4l2_ctrl *ctrl)
 					       max_expo));
 	}
 
-	/* Apply register writes only if the sensor is powered on */
-	if (pm_runtime_get_if_in_use(ov9234->dev) <= 0)
+	/*
+	 * Apply register writes only if the sensor is powered on.
+	 * pm_runtime_get_if_in_use() returns 0 when suspended, > 0 when active
+	 * (with refcount incremented), and -EINVAL when CONFIG_PM is disabled.
+	 */
+	pm_status = pm_runtime_get_if_in_use(ov9234->dev);
+	if (!pm_status)
 		return 0;
 
 	switch (ctrl->id) {
@@ -614,8 +630,12 @@ static int ov9234_s_ctrl(struct v4l2_ctrl *ctrl)
 					     ov9234->vflip_ctrl->val);
 		break;
 	case V4L2_CID_VBLANK:
-		ret = ov9234_set_vts(ov9234,
-				     ov9234->cur_mode->height + ctrl->val);
+		if (ov9234->exposure_ctrl->val != prev_expo)
+			ret = ov9234_set_exposure(ov9234,
+						  ov9234->exposure_ctrl->val);
+		if (!ret)
+			ret = ov9234_set_vts(ov9234,
+					     ov9234->cur_mode->height + ctrl->val);
 		break;
 	case V4L2_CID_TEST_PATTERN:
 		ret = ov9234_set_test_pattern(ov9234, ctrl->val);
@@ -625,8 +645,10 @@ static int ov9234_s_ctrl(struct v4l2_ctrl *ctrl)
 		break;
 	}
 
-	pm_runtime_mark_last_busy(ov9234->dev);
-	pm_runtime_put_autosuspend(ov9234->dev);
+	if (pm_status > 0) {
+		pm_runtime_mark_last_busy(ov9234->dev);
+		pm_runtime_put_autosuspend(ov9234->dev);
+	}
 	return ret;
 }
 
@@ -706,6 +728,9 @@ static int ov9234_power_off(struct device *dev)
 	struct v4l2_subdev *sd = dev_get_drvdata(dev);
 	struct ov9234 *ov9234 = to_ov9234(sd);
 	u32 wait_us;
+
+	/* Ensure companion IR illuminator is off whenever power is cut */
+	ov9234_set_ir_illuminator(ov9234, LED_OFF);
 
 	/*
 	 * Step 1: Software standby (0x0100 = 0x00) is entered in disable_streams.
@@ -844,7 +869,7 @@ static int ov9234_enable_streams(struct v4l2_subdev *sd,
 		goto err_pm_put;
 
 	ov9234->streaming = true;
-	led_trigger_event(&ov9234->ir_trigger, LED_FULL);
+	ov9234_set_ir_illuminator(ov9234, LED_FULL);
 	return 0;
 
 err_pm_put:
@@ -863,7 +888,7 @@ static int ov9234_disable_streams(struct v4l2_subdev *sd,
 	if (streams_mask != BIT_ULL(0))
 		return -EINVAL;
 
-	led_trigger_event(&ov9234->ir_trigger, LED_OFF);
+	ov9234_set_ir_illuminator(ov9234, LED_OFF);
 	ov9234->streaming = false;
 
 	/* Enter software standby (0x0100 = 0x00); runtime PM cuts rails on idle */
@@ -1298,6 +1323,8 @@ static int ov9234_probe(struct i2c_client *client)
 	ret = devm_led_trigger_register(dev, &ov9234->ir_trigger);
 	if (ret)
 		dev_warn(dev, "Failed to register IR LED trigger: %d\n", ret);
+	else
+		ov9234->ir_trigger_registered = true;
 
 	/* Initialize V4L2 subdevice and Media Entity */
 	v4l2_i2c_subdev_init(&ov9234->sd, client, &ov9234_subdev_ops);
@@ -1382,11 +1409,11 @@ static void ov9234_remove(struct i2c_client *client)
 	struct v4l2_subdev *sd = i2c_get_clientdata(client);
 	struct ov9234 *ov9234 = to_ov9234(sd);
 
-	led_trigger_event(&ov9234->ir_trigger, LED_OFF);
 	v4l2_async_unregister_subdev(sd);
 	v4l2_subdev_cleanup(sd);
 	media_entity_cleanup(&sd->entity);
 	v4l2_ctrl_handler_free(&ov9234->ctrl_handler);
+	ov9234_set_ir_illuminator(ov9234, LED_OFF);
 
 	pm_runtime_dont_use_autosuspend(&client->dev);
 	pm_runtime_disable(&client->dev);
