@@ -458,8 +458,8 @@ static const struct ov9234_mode ov9234_supported_modes[] = {
 };
 
 static const u32 ov9234_mbus_codes[] = {
+	MEDIA_BUS_FMT_Y8_1X8,   /* 8-bit monochrome / IR (0x3654[5] = 1, default for GRAY8/PipeWire) */
 	MEDIA_BUS_FMT_Y10_1X10, /* 10-bit monochrome / IR (0x3654[5] = 0) */
-	MEDIA_BUS_FMT_Y8_1X8,   /* 8-bit monochrome / IR (0x3654[5] = 1) */
 };
 
 static const s64 ov9234_link_freq_menu[] = {
@@ -985,7 +985,7 @@ static u32 ov9234_validate_mbus_code(u32 code)
 			return code;
 	}
 
-	return MEDIA_BUS_FMT_Y10_1X10;
+	return MEDIA_BUS_FMT_Y8_1X8;
 }
 
 static void ov9234_fill_pad_format(const struct ov9234_mode *mode,
@@ -1082,7 +1082,7 @@ static int ov9234_init_state(struct v4l2_subdev *sd,
 	struct v4l2_rect *crop;
 
 	fmt = v4l2_subdev_state_get_format(state, 0);
-	ov9234_fill_pad_format(def_mode, MEDIA_BUS_FMT_Y10_1X10, fmt);
+	ov9234_fill_pad_format(def_mode, MEDIA_BUS_FMT_Y8_1X8, fmt);
 
 	crop = v4l2_subdev_state_get_crop(state, 0);
 	*crop = def_mode->crop;
