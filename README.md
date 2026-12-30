@@ -20,9 +20,10 @@ chmod +x patch-ipu6-ov9234.sh patch-ipu6-isys-1lane.sh installer.sh
 ./patch-ipu6-ov9234.sh
 ./patch-ipu6-isys-1lane.sh
 ./installer.sh
+sudo reboot
 ```
 
-No reboot is required. The scripts build, install into `/lib/modules/$(uname -r)/updates/`, and hot-reload the camera stack live without breaking the RGB camera.
+The scripts build and install all four modules into `/lib/modules/$(uname -r)/updates/`. A reboot is needed on first install so the patched `ipu-bridge.ko` initializes cleanly at boot alongside the RGB camera.
 
 ## Install (Secure Boot enabled)
 
@@ -43,7 +44,7 @@ sudo reboot
 
 *(If `/var/lib/dkms/mok.key` does not exist yet, generate it first with `sudo dkms generate_mok` or `openssl req -new -x509 -newkey rsa:2048 -keyout /var/lib/dkms/mok.key -outform DER -out /var/lib/dkms/mok.pub -nodes -days 36500 -subj "/CN=DKMS module signing key/"`.)*
 
-2. Once enrolled, clone and run the install scripts:
+2. Once enrolled, clone, run the install scripts, and reboot:
 
 ```bash
 git clone https://github.com/alexandercsampai/OV9234.git
@@ -53,6 +54,7 @@ chmod +x patch-ipu6-ov9234.sh patch-ipu6-isys-1lane.sh installer.sh
 ./patch-ipu6-ov9234.sh
 ./patch-ipu6-isys-1lane.sh
 ./installer.sh
+sudo reboot
 ```
 
 ## Test
@@ -84,13 +86,13 @@ Restart `gazed` after reloading the driver (`sudo systemctl restart gazed`).
 
 ## Kernel Updates & Uninstall
 
-After a kernel update, re-run the three scripts against the new kernel:
+After a kernel update, boot into the new kernel, re-run the three scripts, and reboot once:
 
 ```bash
-./patch-ipu6-ov9234.sh && ./patch-ipu6-isys-1lane.sh && ./installer.sh
+./patch-ipu6-ov9234.sh && ./patch-ipu6-isys-1lane.sh && ./installer.sh && sudo reboot
 ```
 
-To rebuild only `ov9234.ko` and `lm3644_ir.ko` during development, run `./installer.sh`.
+Once booted with the patched `ipu-bridge.ko`, `./installer.sh` hot-reloads `ov9234.ko` and `lm3644_ir.ko` live without needing a reboot.
 
 To uninstall all override modules and revert to stock kernel modules:
 

@@ -213,74 +213,10 @@ fi
 log_info "Updating module dependencies (depmod -a ${KERNEL_VER})..."
 $SUDO depmod -a "$KERNEL_VER"
 
-# --- 5. Safe Dual-Camera Reload (Coexisting with Existing RGB Camera) ---------
-log_info "Preparing safe IPU6 reload (releasing PipeWire/WirePlumber handles on existing camera)..."
-
-USER_SYSTEMCTL_OK=false
-if [[ -S "/run/user/${REAL_UID}/bus" ]]; then
-    USER_SYSTEMCTL_OK=true
-    log_info "Temporarily stopping wireplumber & pipewire for user '${REAL_USER}'..."
-    sudo -u "$REAL_USER" \
-        XDG_RUNTIME_DIR="/run/user/${REAL_UID}" \
-        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${REAL_UID}/bus" \
-        systemctl --user stop wireplumber.service pipewire-pulse.socket pipewire-pulse.service pipewire.socket pipewire.service 2>/dev/null || true
-    sleep 1
-fi
-
-# NOTE: intel_ipu6_isys holds the V4L2-async module reference on ov2740/ov9234,
-# so intel_ipu6_isys MUST be unloaded BEFORE sensor drivers (ov2740/ov9234)!
-log_info "Unloading IPU6 and camera modules in strict dependency order..."
-UNLOAD_FAILED=false
-for mod in intel_ipu6_psys intel_ipu6_isys intel_ipu6 ipu_bridge ov9234 ov2740; do
-    if lsmod | awk '{print $1}' | grep -qx "$mod"; then
-        if ! $SUDO modprobe -r "$mod" 2>/dev/null; then
-            log_warn "Could not unload '${mod}' right now (still in use)."
-            if command -v fuser >/dev/null 2>&1; then
-                $SUDO fuser -v /dev/media0 /dev/video* /dev/v4l-subdev* 2>&1 || true
-            fi
-            UNLOAD_FAILED=true
-            break
-        fi
-    fi
-done
-
-if [[ "$UNLOAD_FAILED" == true ]]; then
-    log_warn "Signed modules are installed in ${UPDATES_DIR}/ and will take effect cleanly on reboot."
-    if [[ "$USER_SYSTEMCTL_OK" == true ]]; then
-        sudo -u "$REAL_USER" \
-            XDG_RUNTIME_DIR="/run/user/${REAL_UID}" \
-            DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${REAL_UID}/bus" \
-            systemctl --user start pipewire.socket pipewire-pulse.socket pipewire.service wireplumber.service 2>/dev/null || true
-    fi
-    exit 0
-fi
-
-log_info "Loading signed ipu_bridge, intel_ipu6, ov2740, and ov9234..."
-$SUDO modprobe ipu_bridge
-$SUDO modprobe intel_ipu6
-$SUDO modprobe ov2740 2>/dev/null || true
-$SUDO modprobe ov9234
-
-if [[ "$USER_SYSTEMCTL_OK" == true ]]; then
-    log_info "Restarting pipewire & wireplumber for user '${REAL_USER}'..."
-    sudo -u "$REAL_USER" \
-        XDG_RUNTIME_DIR="/run/user/${REAL_UID}" \
-        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${REAL_UID}/bus" \
-        systemctl --user start pipewire.socket pipewire-pulse.socket pipewire.service wireplumber.service 2>/dev/null || true
-fi
-
-# --- 6. Verification ----------------------------------------------------------
-echo ""
-log_info "=== Software Nodes Created by ipu-bridge ==="
-ls -1 /sys/kernel/software_nodes/ 2>/dev/null || true
-
-echo ""
-log_info "=== V4L2 Sensor Subdevices in Media Graph ==="
-if command -v media-ctl >/dev/null 2>&1; then
-    media-ctl -p 2>/dev/null | grep -A 5 -E 'subtype Sensor|ov9234|ov2740' || true
-fi
-
-echo ""
-log_info "=== Recent dmesg for ipu-bridge / ov9234 ==="
-$SUDO dmesg | grep -iE 'ipu.bridge|ov9234|OVTI9234|int3472' | tail -n 25 || true
-log_success "Done! If both sensors appear above, run 'cam -l' to verify libcamera discovery."
+# --- 5. Activation Note -------------------------------------------------------
+# Mainline ipu-bridge does not remove boot-time software_nodes on unload, and
+# unloading intel_ipu6 live can trigger an upstream ipu6_buttress_isr race in
+# ipu6_pci_remove(). A reboot is therefore required after installing or updating
+# ipu-bridge.ko for a new kernel.
+log_success "Installed patched ipu-bridge.ko to ${UPDATES_DIR}/ipu-bridge.ko."
+log_info "Next: run ./patch-ipu6-isys-1lane.sh && ./installer.sh, then reboot to activate."

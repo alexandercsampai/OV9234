@@ -171,21 +171,26 @@ sudo mkdir -p "$UPDATES_DIR"
 sudo install -m 0644 "${WORKDIR}/intel-ipu6-isys.ko" "${UPDATES_DIR}/intel-ipu6-isys.ko"
 sudo depmod -a "$KERNEL_VER"
 
-# --- 5. Live Hot-Reload (No Reboot Needed) ------------------------------------
+# --- 5. Live Hot-Reload (only if patched ipu-bridge is already active) --------
+if ! ls /sys/kernel/software_nodes/ 2>/dev/null | grep -q '^OVTI9234'; then
+    log_success "Installed patched intel-ipu6-isys.ko to ${UPDATES_DIR}/intel-ipu6-isys.ko."
+    log_info "Patched ipu-bridge is not active yet; reboot after running ./installer.sh to load all modules cleanly."
+    exit 0
+fi
+
 log_info "Stopping PipeWire/WirePlumber temporarily for live reload..."
 systemctl --user stop wireplumber.service pipewire-pulse.socket pipewire-pulse.service pipewire.socket pipewire.service 2>/dev/null || true
 sleep 0.5
 
+# Use rmmod (not modprobe -r) so intel_ipu6 is never recursively unloaded
 log_info "Reloading intel_ipu6_isys and ov9234..."
-sudo modprobe -r intel_ipu6_psys 2>/dev/null || true
-sudo modprobe -r intel_ipu6_isys ov9234
+sudo rmmod intel_ipu6_psys 2>/dev/null || true
+sudo rmmod intel_ipu6_isys 2>/dev/null || true
+sudo rmmod ov9234 2>/dev/null || true
 sudo modprobe ov9234
 sudo modprobe intel_ipu6_isys
 
 log_info "Restarting PipeWire/WirePlumber..."
 systemctl --user start pipewire.socket pipewire-pulse.socket pipewire.service wireplumber.service 2>/dev/null || true
 
-log_success "Patched intel_ipu6_isys is now live! Test with:"
-echo "  v4l2-ctl -d /dev/v4l-subdev4 --set-ctrl=test_pattern=1"
-echo "  timeout 5 cam -c 1 -s role=raw,width=1280,height=720,pixelformat=R10_CSI2P --capture=5 --file=/tmp/ov9234_r10_#.raw"
-echo "  v4l2-ctl -d /dev/v4l-subdev4 --set-ctrl=test_pattern=0"
+log_success "Patched intel_ipu6_isys is now live!"
