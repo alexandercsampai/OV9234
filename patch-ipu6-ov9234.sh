@@ -163,11 +163,38 @@ if [[ -f "${SCRIPT_DIR}/ov9234.c" && -f "${SCRIPT_DIR}/Makefile" ]]; then
     make -C "$SCRIPT_DIR" clean all
 fi
 
-# --- 4. Secure Boot check & Install into /lib/modules/<ver>/updates/ ----------
+# --- 4. Secure Boot Auto-Signing & Install into /lib/modules/<ver>/updates/ ---
+SB_ENABLED=false
 if command -v mokutil >/dev/null 2>&1 && mokutil --sb-state 2>/dev/null | grep -qi "SecureBoot enabled"; then
-    log_warn "Secure Boot is ENABLED. Unsigned modules will be rejected (-EKEYREJECTED)."
-    log_warn "Sign ${UPDATES_DIR}/ipu-bridge.ko and ov9234.ko with your enrolled MOK key using:"
-    log_warn "  /usr/src/kernels/${KERNEL_VER}/scripts/sign-file sha256 MOK.priv MOK.der <module.ko>"
+    SB_ENABLED=true
+fi
+
+SIGN_FILE="/usr/src/kernels/${KERNEL_VER}/scripts/sign-file"
+MOK_KEY=""
+MOK_CERT=""
+
+if [[ "$SB_ENABLED" == true ]]; then
+    if $SUDO test -r "/var/lib/dkms/mok.key" && $SUDO test -r "/var/lib/dkms/mok.pub"; then
+        MOK_KEY="/var/lib/dkms/mok.key"
+        MOK_CERT="/var/lib/dkms/mok.pub"
+    elif $SUDO test -r "/etc/pki/akmods/private/private_key.priv" && $SUDO test -r "/etc/pki/akmods/certs/public_key.der"; then
+        MOK_KEY="/etc/pki/akmods/private/private_key.priv"
+        MOK_CERT="/etc/pki/akmods/certs/public_key.der"
+    fi
+
+    if [[ -n "$MOK_KEY" && -x "$SIGN_FILE" ]]; then
+        log_info "Secure Boot is ENABLED. Signing modules with ${CYAN}${MOK_KEY}${NC}..."
+        $SUDO "$SIGN_FILE" sha256 "$MOK_KEY" "$MOK_CERT" "${WORKDIR}/ipu-bridge.ko"
+        if [[ -f "${SCRIPT_DIR}/ov9234.ko" ]]; then
+            $SUDO "$SIGN_FILE" sha256 "$MOK_KEY" "$MOK_CERT" "${SCRIPT_DIR}/ov9234.ko"
+        fi
+        log_success "Signed ipu-bridge.ko and ov9234.ko for Secure Boot."
+    else
+        log_error "Secure Boot is ENABLED, but no readable MOK keypair was found!"
+        log_error "Refusing to install unsigned ipu-bridge.ko (it would break your existing camera on reboot)."
+        log_error "Enroll/locate a MOK key (e.g. /var/lib/dkms/mok.{key,pub}) and re-run with sudo."
+        exit 1
+    fi
 fi
 
 log_info "Installing override ipu-bridge.ko to ${CYAN}${UPDATES_DIR}/ipu-bridge.ko${NC}..."
@@ -194,23 +221,33 @@ if [[ -S "/run/user/${REAL_UID}/bus" ]]; then
     sleep 1
 fi
 
-log_info "Unloading camera and IPU6 modules in dependency order..."
-for mod in ov9234 ov2740 intel_ipu6_isys intel_ipu6_psys intel_ipu6 ipu_bridge; do
+# NOTE: intel_ipu6_isys holds the V4L2-async module reference on ov2740/ov9234,
+# so intel_ipu6_isys MUST be unloaded BEFORE sensor drivers (ov2740/ov9234)!
+log_info "Unloading IPU6 and camera modules in strict dependency order..."
+UNLOAD_FAILED=false
+for mod in intel_ipu6_psys intel_ipu6_isys intel_ipu6 ipu_bridge ov9234 ov2740; do
     if lsmod | awk '{print $1}' | grep -qx "$mod"; then
         if ! $SUDO modprobe -r "$mod" 2>/dev/null; then
             log_warn "Could not unload '${mod}' right now (still in use)."
-            log_warn "Check holders with: sudo lsof /dev/media0 /dev/video* /dev/v4l-subdev*"
-            log_warn "The updated modules are installed in ${UPDATES_DIR}/ and will take effect on reboot."
-            if [[ "$USER_SYSTEMCTL_OK" == true ]]; then
-                sudo -u "$REAL_USER" XDG_RUNTIME_DIR="/run/user/${REAL_UID}" \
-                    systemctl --user start pipewire.socket pipewire.service wireplumber.service 2>/dev/null || true
+            if command -v fuser >/dev/null 2>&1; then
+                $SUDO fuser -v /dev/media0 /dev/video* /dev/v4l-subdev* 2>&1 || true
             fi
-            exit 0
+            UNLOAD_FAILED=true
+            break
         fi
     fi
 done
 
-log_info "Loading patched ipu_bridge, intel_ipu6, ov2740, and ov9234..."
+if [[ "$UNLOAD_FAILED" == true ]]; then
+    log_warn "Signed modules are installed in ${UPDATES_DIR}/ and will take effect cleanly on reboot."
+    if [[ "$USER_SYSTEMCTL_OK" == true ]]; then
+        sudo -u "$REAL_USER" XDG_RUNTIME_DIR="/run/user/${REAL_UID}" \
+            systemctl --user start pipewire.socket pipewire.service wireplumber.service 2>/dev/null || true
+    fi
+    exit 0
+fi
+
+log_info "Loading signed ipu_bridge, intel_ipu6, ov2740, and ov9234..."
 $SUDO modprobe ipu_bridge
 $SUDO modprobe intel_ipu6
 $SUDO modprobe ov2740 2>/dev/null || true
