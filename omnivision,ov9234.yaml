@@ -13,10 +13,10 @@ description: |
   The OmniVision OV9234 is a 1280x720 (720p) monochrome / infrared PureCel
   rolling-shutter CMOS image sensor with 1.4 um x 1.4 um pixels (1819.58 um x
   1033.34 um active image area) packaged in a 16-pin CSP (2532 um x 1722 um
-  typical body dimensions)[cite: 1]. It is controlled over a 2-wire SCCB
+  typical body dimensions). It is controlled over a 2-wire SCCB
   (I2C-compatible) bus at 7-bit address 0x36 (SID pin low) or 0x10 (SID pin
   high), and outputs 8-bit or 10-bit monochrome RAW frames over a 1-lane MIPI
-  CSI-2 D-PHY interface up to 480 Mbps (360 Mbps typical)[cite: 1].
+  CSI-2 D-PHY interface up to 480 Mbps (360 Mbps typical).
 
 allOf:
   - $ref: /schemas/media/video-interface-devices.yaml#
@@ -27,16 +27,16 @@ properties:
 
   reg:
     enum:
-      - 0x36 # SID pin pulled low (8-bit 0x6C write / 0x6D read)[cite: 1]
-      - 0x10 # SID pin pulled high (8-bit 0x20 write / 0x21 read)[cite: 1]
+      - 0x36 # SID pin pulled low (8-bit 0x6C write / 0x6D read)
+      - 0x10 # SID pin pulled high (8-bit 0x20 write / 0x21 read)
     description:
-      7-bit I2C slave address selected by hardware strapping on Pin A4 (SID)[cite: 1].
+      7-bit I2C slave address selected by hardware strapping on Pin A4 (SID).
 
   clocks:
     maxItems: 1
     description:
       Reference to the system master input clock (XVCLK on Pin D1, 6 MHz to
-      27 MHz, 24 MHz typical)[cite: 1].
+      27 MHz; 24 MHz typical, 19.2 MHz on Intel IPU6 platforms).
 
   clock-names:
     items:
@@ -44,28 +44,28 @@ properties:
 
   avdd-supply:
     description:
-      Analog power supply on Pin C2 (2.6 V to 3.0 V, 2.8 V typical)[cite: 1].
+      Analog power supply on Pin C2 (2.6 V to 3.0 V, 2.8 V typical).
 
   dovdd-supply:
     description:
-      Digital I/O power supply on Pin D7 (1.7 V to 1.9 V, 1.8 V typical)[cite: 1].
+      Digital I/O power supply on Pin D7 (1.7 V to 1.9 V, 1.8 V typical).
 
   dvdd-supply:
     description:
       Digital core power supply on Pin C8 (1.14 V to 1.26 V, 1.2 V typical;
-      must be provided externally and sequenced after AVDD and DOVDD)[cite: 1].
+      must be provided externally and sequenced after AVDD and DOVDD).
 
   reset-gpios:
     maxItems: 1
     description:
       Reference to the hardware reset and power-down pin (XSHUTDN on Pin B3,
-      active low with internal pull-down resistor)[cite: 1].
+      active low with internal pull-down resistor).
 
   port:
     $ref: /schemas/graph.yaml#/$defs/port-base
     additionalProperties: false
     description:
-      1-lane MIPI CSI-2 D-PHY output port (MDP0/MDN0, MCP/MCN)[cite: 1].
+      1-lane MIPI CSI-2 D-PHY output port (MDP0/MDN0, MCP/MCN).
 
     properties:
       endpoint:
@@ -79,7 +79,7 @@ properties:
 
           link-frequencies:
             items:
-              - const: 180000000 # 360 Mbps DDR typical MIPI link rate[cite: 1]
+              - const: 180000000 # 360 Mbps DDR typical MIPI link rate
 
         required:
           - data-lanes
@@ -89,7 +89,6 @@ required:
   - compatible
   - reg
   - clocks
-  - clock-names
   - avdd-supply
   - dovdd-supply
   - dvdd-supply
