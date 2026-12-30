@@ -183,6 +183,10 @@ if [[ "$SB_ENABLED" == true ]]; then
     fi
 
     if [[ -n "$MOK_KEY" && -x "$SIGN_FILE" ]]; then
+        if mokutil --test-key "$MOK_CERT" 2>/dev/null | grep -qi "not enrolled"; then
+            log_warn "MOK certificate ${CYAN}${MOK_CERT}${NC} is NOT yet enrolled in UEFI Secure Boot!"
+            log_warn "Enroll it once with:  sudo mokutil --import ${MOK_CERT}  (then reboot & confirm at MOK Manager)."
+        fi
         log_info "Secure Boot is ENABLED. Signing modules with ${CYAN}${MOK_KEY}${NC}..."
         $SUDO "$SIGN_FILE" sha256 "$MOK_KEY" "$MOK_CERT" "${WORKDIR}/ipu-bridge.ko"
         if [[ -f "${SCRIPT_DIR}/ov9234.ko" ]]; then
