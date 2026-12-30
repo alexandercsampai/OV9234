@@ -903,22 +903,6 @@ static int ov9234_enable_streams(struct v4l2_subdev *sd,
 		goto err_pm_put;
 
 	ov9234->streaming = true;
-
-	{
-		u64 mode_reg = 0, fc1 = 0, fc2 = 0, fmt_reg = 0, mipi_reg = 0;
-
-		cci_read(ov9234->regmap, OV9234_REG_MODE_SELECT, &mode_reg, NULL);
-		cci_read(ov9234->regmap, OV9234_REG_FMT_CTRL, &fmt_reg, NULL);
-		cci_read(ov9234->regmap, OV9234_REG_MIPI_CTRL00, &mipi_reg, NULL);
-		cci_read(ov9234->regmap, OV9234_REG_FRAME_COUNT, &fc1, NULL);
-		msleep(100);
-		cci_read(ov9234->regmap, OV9234_REG_FRAME_COUNT, &fc2, NULL);
-		dev_info(ov9234->dev,
-			 "stream_on: %ux%u code=0x%04x mode=0x%02llx fmt=0x%02llx mipi00=0x%02llx frame_cnt=%llu->%llu (100ms)\n",
-			 ov9234->cur_mode->width, ov9234->cur_mode->height,
-			 fmt->code, mode_reg, fmt_reg, mipi_reg, fc1, fc2);
-	}
-
 	return 0;
 
 err_pm_put:
@@ -932,14 +916,10 @@ static int ov9234_disable_streams(struct v4l2_subdev *sd,
 				  u32 pad, u64 streams_mask)
 {
 	struct ov9234 *ov9234 = to_ov9234(sd);
-	u64 fc_end = 0;
 	int ret;
 
 	if (streams_mask != BIT_ULL(0))
 		return -EINVAL;
-
-	cci_read(ov9234->regmap, OV9234_REG_FRAME_COUNT, &fc_end, NULL);
-	dev_info(ov9234->dev, "stream_off: frame_cnt=%llu\n", fc_end);
 
 	ov9234->streaming = false;
 
